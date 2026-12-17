@@ -15,3 +15,12 @@ node_modules/
 !examples/示例试卷.pdf
 *.zip
 paper.json
+
+/mobile/build/
+/archive/
+*.tar.gz
+*.pem
+*.key
+*.pfx
+.env.*
+mobile-install.txt

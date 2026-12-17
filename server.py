@@ -1,4 +1,4 @@
-"""知卷 - 仅监听本机的试卷诊断工作台。"""
+"""戴博士学情系统 - 仅监听本机的试卷诊断工作台。"""
 import base64
 import copy
 import io
@@ -31,6 +31,7 @@ LABELS = {"redo":"重做","review":"复核","doubt":"题面存疑","skip":"不�
 LOCK = threading.RLock()
 RENDER = threading.BoundedSemaphore(2)
 RUNS = {}
+MOBILE = {'state':'disabled'}
 TOKEN = secrets.token_urlsafe(30)
 app = Flask(__name__, static_folder="static")
 app.config["MAX_CONTENT_LENGTH"] = ingest.MAX_TOTAL_BYTES + 1024*1024
@@ -182,13 +183,13 @@ def error(e):
     if isinstance(e,HTTPException):
         return jsonify(error={413:'文件超过 96 MB，请分批上传。',404:'内容未找到。'}.get(e.code,'请求格式错误。')),e.code
     logging.exception("操作未完成")
-    return jsonify(error="操作未完成，请检查可用磁盘空间或重新打开知卷。"),500
+    return jsonify(error="操作未完成，请检查可用磁盘空间或重新打开戴博士学情系统。"),500
 
 @app.before_request
 def check_origin():
     hosts=[f"127.0.0.1:{PORT}",f"localhost:{PORT}"]
     if app.testing:hosts.append('localhost')
-    require(request.host in hosts,'请从本机启动知卷。',403)
+    require(request.host in hosts,'请从本机启动戴博士学情系统。',403)
     direct_entry = request.path == '/' and request.method == 'GET' and request.headers.get('Sec-Fetch-Mode') == 'navigate' and request.headers.get('Sec-Fetch-Dest') == 'document'
     require(direct_entry or request.headers.get("Sec-Fetch-Site") not in ('cross-site','same-site'),'当前页面无访问权限。',403)
     if request.method not in ('HEAD','GET'):
@@ -211,7 +212,7 @@ def home():
 
 @app.get('/api/health')
 def health():
-    return jsonify(app='PaperStudy',version=1,heic=ingest.HEIC_AVAILABLE,active=bool(RUNS))
+    return jsonify(app='PaperStudy',version=2,heic=ingest.HEIC_AVAILABLE,active=bool(RUNS),mobile=MOBILE['state'])
 
 @app.get('/api/status')
 def engine():
@@ -411,7 +412,7 @@ def delete(pid):
 
 def pdf(rec, kind):
     pid=rec['id'];rev=rec['revision']
-    path=folder(pid)/f'v{rev}-{kind}.pdf'
+    path=folder(pid)/f'v{rev}-dai2-{kind}.pdf'
     with RENDER:
         with LOCK:
             require(read(pid)['revision']==rev,'内容已更新，请重新下载。',409)
@@ -477,9 +478,30 @@ def quit_service():
     if not app.testing: threading.Timer(1.0,lambda: os._exit(0)).start()
     return jsonify(ok=True)
 
+def start_mobile_link():
+    """Only run on the paired desktop. Never make the local server a public listener."""
+    if os.name!='nt' or os.getenv('PAPERSTUDY_DATA') or PORT!=17736:
+        return
+    marker=ROOT/'mobile-install.txt'
+    if not marker.exists() or marker.read_text(encoding='utf-8').strip()!=str(HERE):
+        return
+    try:
+        import mobile_credentials, mobile_bridge
+        creds=mobile_credentials.load()
+        if not creds:return
+        MOBILE['state']='connecting'
+        for attempt in range(40):
+            if mobile_bridge._alive(PORT):break
+            time.sleep(.25)
+        mobile_bridge.run(*creds,port=PORT,event_callback=lambda state:MOBILE.update(state=state))
+    except Exception:
+        MOBILE['state']='offline'
+        logging.warning('个人手机连接未能启动，本机功能不受影响。')
+
 def run():
     import waitress
     initialize()
+    threading.Thread(target=start_mobile_link,name='paired-phone',daemon=True).start()
     waitress.serve(app,host='127.0.0.1',port=PORT,threads=6,
                    max_request_body_size=100*1024*1024,channel_timeout=450,expose_tracebacks=False)
 

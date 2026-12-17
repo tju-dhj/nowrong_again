@@ -16,6 +16,7 @@ import sys
 ROOT = Path(__file__).resolve().parent
 TEMPLATES = ROOT / "print"
 KATEX = ROOT / "static" / "vendor" / "katex"
+SYSTEM_NAME = "戴博士数理化思维培养学情诊断与错题升华系统"
 BOOKS = {
     "report": ("学情诊断报告", "家长与教师", "依据本次所选题目，先看已有步骤，再安排针对性练习。"),
     "original": ("错题重做册", "学生练习", "先独立作答，保留关键步骤。题面存疑的小问只作讨论。"),
@@ -371,7 +372,7 @@ def render_html(data: dict, kind: str) -> str:
     meta = "　·　".join(_short(data.get(k), 16) for k in ["grade", "subject", "date"] if data.get(k))
     exam = _short(data.get("title") or "近期试卷", 46)
     if kind in ("original", "variant"):
-        footer = "练习日期　____________　　　独立完成　______ 题　　　下次再练　____________"
+        footer = '练习日期<i></i>　独立完成<i class="count"></i>题　下次再练<i></i>'
     elif kind == "report":
         footer = "仅依据所选试卷整理，不据此推断排名或长期能力。"
     else:
@@ -381,14 +382,14 @@ def render_html(data: dict, kind: str) -> str:
     script = (TEMPLATES / "print.js").read_text("utf-8")
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-localpaper'; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'">
-<title>{student} · {title}</title>
+<title>{student} · {title} · {SYSTEM_NAME}</title>
 <style>{math_css}</style><style>{css}</style></head>
 <body class="{kind}">
 <template id="sheet"><section class="sheet">
 <header><div class="meta"><span>{audience}　/　{student}</span><span>{meta}</span></div>
 <div class="heading"><h1>{title}</h1><span>{exam}</span></div>
 <div class="note">{note}</div></header><main></main>
-<footer><span>{footer}</span><b></b></footer></section></template>
+<footer><strong>{SYSTEM_NAME}</strong><span>{footer}</span><b class="folio"></b></footer></section></template>
 <div id="pages"></div><div id="input">{"".join(parts)}</div>
 <script nonce="localpaper">{math_js}</script><script nonce="localpaper">{script}</script></body></html>"""
 

@@ -72,7 +72,7 @@ def _startup_lock(port):
                 break
             except OSError:
                 if time.monotonic() >= deadline:
-                    raise RuntimeError("另一个窗口正在启动知卷，请稍后再试。") from None
+                    raise RuntimeError("另一个窗口正在启动戴博士学情系统，请稍后再试。") from None
                 time.sleep(.25)
         try:
             yield
@@ -85,7 +85,7 @@ def _spawn(port):
     if not PYTHON.is_file():
         raise RuntimeError("缺少运行环境，请先运行同目录下的“首次安装.cmd”。")
     if not (HERE / "server.py").is_file() or not (HERE / "static/index.html").is_file():
-        raise RuntimeError("启动文件不完整，请先将整个知卷文件夹解压到本机。")
+        raise RuntimeError("启动文件不完整，请先将整个戴博士学情系统文件夹解压到本机。")
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     if LOG_FILE.exists() and LOG_FILE.stat().st_size > 2 * 1024 ** 2:
         LOG_FILE.replace(LOG_DIR / "server.previous.log")
@@ -112,7 +112,7 @@ def ensure_running(port):
         if state == "ready":
             return
         if state != "free":
-            raise RuntimeError(f"本机端口 {port} 已占用，无法确认服务为知卷，因此没有打开页面。")
+            raise RuntimeError(f"本机端口 {port} 已占用，无法确认服务为戴博士学情系统，因此没有打开页面。")
         process = _spawn(port)
         deadline = time.monotonic() + TIMEOUT
         while time.monotonic() < deadline:
@@ -121,11 +121,11 @@ def ensure_running(port):
             if process.poll() is not None:
                 raise RuntimeError(f"服务启动失败。请运行“首次安装.cmd”修复依赖，或查看日志 {LOG_FILE}。")
             time.sleep(.25)
-        raise RuntimeError(f"知卷未能及时启动，请稍后再试。日志位置为 {LOG_FILE}。")
+        raise RuntimeError(f"戴博士学情系统未能及时启动，请稍后再试。日志位置为 {LOG_FILE}。")
 
 
 def main():
-    parser = argparse.ArgumentParser(description="启动或打开本机知卷工作台")
+    parser = argparse.ArgumentParser(description="启动或打开本机学情诊断工作台")
     parser.add_argument("--no-browser", action="store_true", help="仅启动服务，不打开浏览器")
     args = parser.parse_args()
     try:
@@ -139,9 +139,9 @@ def main():
     try:
         ensure_running(port)
     except (RuntimeError, OSError) as e:
-        print(f"知卷未启动。{e}", file=sys.stderr)
+        print(f"戴博士学情系统未启动。{e}", file=sys.stderr)
         return 1
-    print(f"知卷已就绪  {url}")
+    print(f"戴博士学情系统已就绪  {url}")
     if not args.no_browser:
         try:
             os.startfile(url)

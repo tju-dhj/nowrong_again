@@ -2,9 +2,11 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="referrer" content="no-referrer">
 <meta name="token" content="@@TOKEN@@">
-<title>知卷 · 学情诊断</title>
+<title>戴博士数理化思维培养学情诊断与错题升华系统</title>
 <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
 <link href="/static/style.css" rel="stylesheet">
@@ -15,12 +17,14 @@
 </head>
 <body>
 <header><div class="bar">
-<a class="brand" href="#home"><img src="/static/logo.svg" alt="">知卷</a>
+<a class="brand" href="#home"><img src="/static/logo.svg" alt=""><span><span>戴博士数理化思维培养</span><span>学情诊断与错题升华系统</span></span></a>
 <nav><a href="#home">工作台</a><a href="#archive">诊断档案</a><a href="#mistakes">错题本</a></nav>
 <div class="header-actions"><button data-act="help" class="status" id="ai"><i></i>检查连接</button><button data-act="help" title="使用指南与隐私" class="icon"><i data-lucide="circle-help"></i></button></div>
 </div></header>
-<main><div class="loading">正在打开本机档案…</div></main>
-<div class="shell-footer">知卷 <span>·</span> 个人学习工作台 <span>/</span> 档案保存在本机 <button data-act="help">使用指南</button></div>
-<input id="pick" type="file" accept="image/jpeg,image/png,image/webp,.heic,.heif,application/pdf" multiple hidden>
+<div id="connection" role="status" hidden></div>
+<main><div class="loading">正在打开工作台…</div></main>
+<div class="shell-footer"><span class="signature">戴博士数理化思维培养学情诊断与错题升华系统</span> <span id="storage">档案保存在本机</span> <button data-act="help">使用指南</button></div>
+<input id="pick" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif,application/pdf" multiple hidden>
+<input id="camera" type="file" accept="image/*" capture="environment" hidden>
 <dialog id="modal"></dialog><div id="toast" aria-live="polite"></div>
 </body></html>

@@ -17,7 +17,7 @@ if not exist ".runtime\Scripts\python.exe" (
 
 ".runtime\Scripts\python.exe" -E -s -B -X utf8 "launch.py" %MODE%
 if errorlevel 1 (
-    echo 知卷没有成功打开。若缺少依赖，请先运行“首次安装.cmd”。
+    echo 戴博士学情系统没有成功打开。若缺少依赖，请先运行“首次安装.cmd”。
     if not defined MODE pause
     popd
     exit /b 1

@@ -118,15 +118,21 @@ class RenderedBooks(unittest.TestCase):
 
     def test_four_books(self):
         import pymupdf
+        data = synthetic()
+        data["title"] = "八年级第一学期数学期中复习与错题回顾" * 4
+        name = "戴博士数理化思维培养学情诊断与错题升华系统"
         for kind in BOOKS:
-            pdf=export_pdf(synthetic(),kind)
+            pdf=export_pdf(data,kind)
             self.assertTrue(pdf.startswith(b"%PDF"))
             with pymupdf.open(stream=pdf, filetype="pdf") as file:
+                self.assertIn(name, file.metadata["title"])
                 full = ""
                 for sheet in file:
                     self.assertAlmostEqual(sheet.rect.width,595,delta=2)
                     self.assertAlmostEqual(sheet.rect.height,842,delta=2)
-                    full += re.sub(r"\s+","",sheet.get_text())
+                    page_text = re.sub(r"\s+","",sheet.get_text())
+                    self.assertIn(name, page_text)
+                    full += page_text
                     self.assertFalse(sheet.get_links())
                 self.assertIn(BOOKS[kind][0],full)
                 self.assertNotIn("题目标识4",full)

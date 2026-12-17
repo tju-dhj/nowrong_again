@@ -136,7 +136,7 @@ window.paperReady = (async () => {
   const num = n => String(n).padStart(2,"0");
   for (let i = 0; i < mainList.length; i++) {
     const main = mainList[i];
-    main.closest(".sheet").querySelector("footer b").textContent = num(i+1) + "  /  " + num(mainList.length);
+    main.closest(".sheet").querySelector("footer .folio").textContent = num(i+1) + "  /  " + num(mainList.length);
     main.querySelectorAll(".exercise").forEach(el => el.classList.add("stretch"));
   }
   await document.fonts.ready;

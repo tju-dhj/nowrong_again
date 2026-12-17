@@ -6,7 +6,7 @@ body { margin:0; color:var(--ink); font:11pt/1.7 "Microsoft YaHei","PingFang SC"
 .sheet + .sheet { break-before:page; }
 header, footer, article { flex:none; }
 header { padding-bottom:3mm; }
-.meta, .heading, .bh, footer { display:flex; justify-content:space-between; align-items:baseline; gap:4mm; }
+.meta, .heading, .bh { display:flex; justify-content:space-between; align-items:baseline; gap:4mm; }
 .meta { align-items:center; font-size:9.3pt; color:var(--muted); border-bottom:1px solid var(--line); padding-bottom:1.6mm; }
 .meta span:first-child { padding-left:2.5mm; border-left:.85mm solid var(--blue); line-height:1.28; color:var(--blue); font-weight:700; }
 .meta span:last-child, .heading span, .bh span, .bh strong { overflow-wrap:anywhere; }
@@ -16,8 +16,12 @@ h1 { margin:0; font-size:19pt; line-height:1.35; flex:none; letter-spacing:.4pt;
 .heading span { color:var(--muted); text-align:right; font-size:10.1pt; line-height:1.5; max-width:108mm; }
 .note { color:var(--muted); font-size:9.2pt; }
 main { flex:1 1 0; min-height:0; display:flex; flex-direction:column; }
-footer { margin-top:2.8mm; padding-top:2.1mm; border-top:1px solid var(--line); font-size:9.1pt; color:var(--muted); }
-footer b { font-size:10pt; white-space:nowrap; color:var(--blue); }
+footer { display:grid; grid-template-columns:max-content minmax(0,1fr) 15mm; gap:3mm; align-items:center; margin-top:2.8mm; padding-top:2.1mm; border-top:1px solid var(--line); font-size:8.5pt; color:var(--muted); }
+footer strong { color:var(--ink); letter-spacing:.03em; white-space:nowrap; }
+footer span { text-align:center; line-height:1.45; border-left:1px solid var(--line); }
+footer i { display:inline-block; width:13mm; margin:0 .7mm; border-bottom:1px solid var(--muted); }
+footer i.count { width:6mm; }
+footer .folio { text-align:right; font-size:9.5pt; min-height:1.7em; white-space:nowrap; color:var(--blue); font-variant-numeric:tabular-nums; }
 #input { width:177mm; visibility:hidden; position:absolute; left:-10000px; top:0; }
 .block { padding:3mm 0 3.3mm; border-top:.25mm solid var(--line); break-inside:avoid-page; }
 .block:first-child { border-top-color:var(--blue); }

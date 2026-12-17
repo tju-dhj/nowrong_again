@@ -67,10 +67,10 @@ if /i "%~1"=="--no-browser" (
     exit /b 1
 )
 if "%RESULT%"=="ok" (
-    echo 知卷依赖已就绪。导出需要本机 Chrome 或 Edge，在线诊断需要通过 ChatGPT 登录 Codex。
-    if not defined BATCH echo 请双击“打开知卷.cmd”使用。
+    echo 戴博士学情系统依赖已就绪。导出需要本机 Chrome 或 Edge，在线诊断需要通过 ChatGPT 登录 Codex。
+    if not defined BATCH echo 请双击“打开戴博士学情系统.cmd”使用。
 )
-if "%RESULT%"=="incomplete" echo 文件不全。请先解压完整的知卷文件夹。
+if "%RESULT%"=="incomplete" echo 文件不全。请先解压完整的戴博士学情系统文件夹。
 if "%RESULT%"=="nopython" echo 请先安装 64 位 Python 3.12 或 uv。
 if "%RESULT%"=="failed" echo 安装没有完成，请根据上方提示检查环境和网络后重试。
 if not defined BATCH pause

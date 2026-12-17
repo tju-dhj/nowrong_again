@@ -1,6 +1,14 @@
 'use strict';
 const $=(q,p=document)=>p.querySelector(q), $$=(q,p=document)=>Array.from(p.querySelectorAll(q));
-const main=$('main'), modal=$('#modal'), pick=$('#pick');
+const main=$('main'), modal=$('#modal'), pick=$('#pick'), camera=$('#camera');
+const remote=location.protocol==='https:';
+const storage=remote?'电脑':'本机';
+const limits=remote?'单个文件及每次上传合计均不超过 25 MB':'单文件不超过 32 MB，总计不超过 96 MB';
+const message=s=>remote?String(s||'').replaceAll('本机','电脑'):s;
+if(remote){
+  document.documentElement.classList.add('remote');
+  $('#storage').textContent='档案保存在电脑';
+}
 const token=$('meta[name=token]').content;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ic=(name,sz=18)=>`<i data-lucide="${name}" width="${sz}" height="${sz}" stroke-width="1.85"></i>`;
@@ -42,25 +50,83 @@ function popup(s,cls=''){
   if(!modal.open)modal.showModal();modal.scrollTop=0;
 }
 function modalHead(title){return `<div class="modalhead"><h2>${esc(title)}</h2>${ico('close','x','关闭')}</div>`}
+const offlineText='电脑未连接。请在电脑上启动系统并保持联网，然后刷新连接。';
+const sessionText='访问验证已过期，请重新打开私有站点，完成验证后再试。';
+let connectionError='',expired=false;
+function renderConnection(){
+  if(!remote)return;
+  const box=$('#connection');
+  box.hidden=!connectionError;
+  box.innerHTML=connectionError?`<div class="notice">${ic('wifi-off',20)}<span>${esc(connectionError)}</span>${btn(expired?'reload':'retry','refresh-cw',expired?'重新验证':'刷新连接','outline')}</div>`:'';
+  draw(box);
+  const status=$('#ai');
+  if(connectionError){
+    status.className='status offline';status.title=connectionError;
+    status.innerHTML='<i></i>'+(expired?'需要验证':device.online===false?'电脑离线':'连接中断');
+  }
+  const drop=$('#drop');
+  if(drop){
+    drop.setAttribute('aria-disabled',String(!!connectionError));
+    for(const b of $$('[data-act=pick],[data-act=camera]',drop))b.disabled=!!connectionError||rec?.pages.length===12;
+    $('[data-act=run]').disabled=!!connectionError||!rec;
+  }
+}
+function disconnected(reason,auth=false){
+  expired=auth;connectionError=reason;renderConnection();
+}
 async function api(url,method='GET',data,blob=false){
   const headers={'X-PaperStudy':token};
   let body=data;
   if(data && !(data instanceof FormData)){headers['Content-Type']='application/json';body=JSON.stringify(data)}
-  let res;
-  try{res=await fetch('/api/'+url,{method,headers,body})}catch{throw new Error('无法连接本机服务，请重新打开知卷。')}
-  if(!res.ok){const obj=await res.json().catch(()=>({}));throw new Error(obj.error||'操作暂未完成，请重试。')}
-  return blob?res.blob():res.json();
+  const read=method==='GET';
+  // A slow relay hands back a ticket. Always poll the ticket, never replay the request.
+  let ticket='';
+  for(let polls=0;;polls++){
+    const controller=new AbortController();
+    const timeout=remote?setTimeout(()=>controller.abort(),ticket?35000:url==='health'?12000:read?35000:150000):null;
+    try{
+      const path=ticket?'result/'+ticket:url;
+      const res=await fetch('/api/'+path,{method:ticket?'GET':method,headers,body:ticket?undefined:body,signal:controller.signal,cache:'no-store'});
+      const next=remote&&res.status===202&&res.headers.get('X-Study-Ticket');
+      if(next){
+        if(!/^[a-f0-9]{32}$/i.test(next)||polls>=45)throw new TypeError('Invalid or expired ticket');
+        ticket=next;
+        await new Promise(done=>setTimeout(done,400));
+        continue;
+      }
+      if(remote&&([401,403].includes(res.status)||res.headers.get('content-type')?.includes('text/html')&&res.ok)){
+        disconnected(sessionText,true);throw new Error(sessionText);
+      }
+      if(remote&&[502,504,524].includes(res.status))throw new TypeError('Gateway disconnected');
+      if(!res.ok){
+        const obj=await res.json().catch(()=>({}));
+        if(remote&&res.status===503){
+          device.online=false;disconnected(message(obj.error)||offlineText);
+          throw new Error(connectionError);
+        }
+        if(remote&&res.status===413)throw new Error('每次最多 25 MB，请减少页数后分批添加。');
+        throw new Error(message(obj.error)||'操作暂未完成，请重试。');
+      }
+      return await (blob?res.blob():res.json());
+    }catch(e){
+      if(!(e instanceof TypeError||e instanceof SyntaxError||e.name==='AbortError'))throw e;
+      if(!remote)throw new Error('无法连接本机服务，请重新启动系统。');
+      const reason=read||blob?'网络连接不稳定，请检查网络后重试。':'未收到电脑确认。请先刷新连接并检查档案，再决定是否重试。';
+      disconnected(reason);throw new Error(reason);
+    }finally{clearTimeout(timeout)}
+  }
 }
 const patch=(data)=>api('papers/'+rec.id,'PATCH',{revision:rec.revision,...data});
 function paint(html){
   main.innerHTML=html;draw(main);
+  renderConnection();
   for(const a of $$('nav a'))a.classList.toggle('active',a.hash.slice(1)===(route==='paper'?'archive':route));
 }
 function back(hash){
   if(location.hash==='#'+hash)navigate();else location.hash=hash;
 }
 function detailsUrl(id,tab='summary',n=0){return 'paper/'+id+'/'+tab+'/'+n}
-async function navigate(){
+async function navigate(preserve=false){
   const current=++version;
   clearTimeout(timer);
   if(modal.open)modal.close();
@@ -69,14 +135,17 @@ async function navigate(){
   route=['archive','mistakes','paper'].includes(view)?view:'home';
   if(oldRoute!==route)filter={student:'',status:'',subject:'',query:''};
   window.scrollTo(0,0);
+  const wait=remote?setTimeout(()=>{
+    if(current===version)main.setAttribute('aria-busy','true');
+  },350):null;
   try{
-    const records=await api('papers');
+    if(remote&&connectionError)throw new Error(connectionError);
+    const [records,d]=await Promise.all([api('papers'),route==='paper'&&id?api('papers/'+id):null]);
     if(version!==current)return;all=records;
     if(route==='paper'&&id){
-      const d=await api('papers/'+id);
-      if(version!==current)return;rec=d;
+      rec=d;
       if(d.state==='running')return progress();
-      if(d.state!=='ready'){route='home';return home()}
+      if(d.state!=='ready'){route='home';if(preserve===true)Object.assign(rec,info);return home()}
       detailTab=['summary','items','pages'].includes(tab)?tab:'summary';
       selected=Math.max(0,Math.min(+n||0,Math.max(0,d.questions.length-1)));
       return detail();
@@ -85,9 +154,16 @@ async function navigate(){
     if(route==='archive'||route==='mistakes')return listView();
     const running=all.find(a=>a.state==='running');
     if(running&&!view)return back('paper/'+running.id);
-    info={...info,student:'',title:'',date:dateNow(),focus:''};
+    if(preserve!==true)info={...info,student:'',title:'',date:dateNow(),focus:''};
     home();
-  }catch(e){paint(`<div class="empty">${esc(e.message)}<br>${btn('home','arrow-left','返回工作台','soft')}</div>`)}
+  }catch(e){
+    if(version!==current)return;
+    if(remote&&connectionError){
+      if(route==='home'){rec=null;return home()}
+      return paint(empty('暂时无法打开档案','连接恢复后，点上方的“刷新连接”继续。')+`<div class="actions center">${btn('home','arrow-left','返回工作台','soft')}</div>`);
+    }
+    paint(`<div class="empty">${esc(e.message)}<br>${btn('home','arrow-left','返回工作台','soft')}</div>`);
+  }finally{clearTimeout(wait);if(current===version)main.removeAttribute('aria-busy')}
 }
 function empty(title,desc=''){return `<div class="empty">${ic('files',33)}<b>${esc(title)}</b>${esc(desc)}</div>`}
 function fields(d,expanded=false){
@@ -112,25 +188,31 @@ function home(){
   const d=rec;
   if(d)info={...info,...Object.fromEntries(Object.keys(info).map(k=>[k,d[k]]))};
   const formats=device.heic?'JPG、PNG、WebP、HEIC 和 PDF':'JPG、PNG、WebP 和 PDF';
-  const drop=`<div class="drop" id="drop" data-act="pick" role="button" tabindex="0">
+  const choices=(compact=false)=>`<div class="sources ${compact?'compact':''}">${btn('camera','camera',compact?'拍一页':'拍照','primary')}${btn('pick','images',compact?'添加页面':'相册或文件','outline')}</div>`;
+  const drop=`<div class="drop" id="drop" ${remote?'role="group" aria-label="上传试卷"':'data-act="pick" role="button" tabindex="0"'}>
     <img src="/static/papers.svg" class="art" alt="">
-    <h2>拖入试卷，或点击上传</h2><p>${formats} · 最多 12 页</p>
+    <h2>${remote?'拍摄或选择试卷':'拖入试卷，或点击上传'}</h2><p>${formats} · 最多 12 页</p>
+    ${remote?choices():`
     ${btn('pick','upload','选择试卷','primary selectfiles')}
-    <div class="hint">也可按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴截图</div>
+    <div class="hint">也可按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴截图</div>`}
   </div>`;
-  const filled=d?`<div id="drop" class="with-pages"><div class="between"><h3>已上传 ${d.pages.length} / 12 页</h3><div>${btn('clear','trash-2','清空','link dim')} ${btn('pick','plus','添加页面','link',d.pages.length===12?'disabled':'')}</div></div>
+  const filled=d?`<div id="drop" class="with-pages"><div class="between"><h3>已上传 ${d.pages.length} / 12 页</h3><div>${btn('clear','trash-2','清空','link dim')} ${remote?'':btn('pick','plus','添加页面','link',d.pages.length===12?'disabled':'')}</div></div>
     <div class="thumbs">${d.pages.map((p,i)=>`<div class="thumb"><button data-act="preview" data-id="${i}"><img src="${pageLink(d,i,true)}" alt="第 ${i+1} 页"><span>第 ${i+1} 页</span></button>${ico('remove','x','移除该页',`data-id="${i}"`)}</div>`).join('')}</div>
-    <p class="hint">${ic('scan',16)} 点击页面可旋转、拆分双页、调整页序或遮挡个人信息。</p></div>`:'';
+    <p class="hint">${ic('scan',16)} 点击页面可旋转、拆分双页、调整页序或遮挡个人信息。</p>
+    ${remote&&d.pages.length<12?choices(true):''}</div>`:'';
   paint(`<div class="page-title"><div><h1>试卷诊断</h1><p>上传批改后的试卷，生成学情报告、错题重做册、举一反三练习和答案解析。</p></div></div>
-    ${d?.message?`<div class="notice">${ic('info')} ${esc(d.message)}</div>`:''}
+    ${d?.message?`<div class="notice">${ic('info')} ${esc(message(d.message))}</div>`:''}
     <section class="panel uploader"><div class="upload-left">${d?filled:drop}</div>
     <form id="config" class="config"><h3>${ic('notebook-pen',20)}诊断设置</h3>
       ${fields(info)}
       <div class="runbox">${btn('run','sparkles','开始 AI 诊断','primary launch',d?'':'disabled')}
-      <div class="policy">${ic('shield-check',16)}<span>点击后将试卷、年级、学科和诊断重点发送至已登录的 ChatGPT。姓名栏仅在本机使用。</span></div></div>
+      <div class="policy">${ic('shield-check',16)}<span>${remote?'仅在点击“开始 AI 诊断”后，才通过电脑上本人登录的 ChatGPT 提交处理后的试卷、年级、学科和诊断重点。姓名栏不发给 AI。':'点击后将试卷、年级、学科和诊断重点发送至已登录的 ChatGPT。姓名栏仅在本机使用。'}</span></div></div>
     </form></section>
     <div class="between section-head"><h2>最近诊断</h2><a href="#archive">全部档案 ${ic('arrow-right',16)}</a></div>
-    <section class="panel history">${all.length?all.slice(0,4).map(paperRow).join(''):empty('暂无诊断记录','上传第一份试卷后，可以在这里继续查看。')}</section>`);
+    <section class="panel history">${connectionError?empty('等待连接电脑','连接后可查看最近诊断。'):all.length?all.slice(0,4).map(paperRow).join(''):empty('暂无诊断记录','上传第一份试卷后，可以在这里继续查看。')}</section>`);
+  if(remote){
+    $('.upload-left').insertAdjacentHTML('beforeend',`<div class="transfer"><b>单个文件和每次上传合计均限 25 MB</b>。可分次添加，最多 12 页。<br>文件经私有站点中转到电脑。上传前可先遮住个人信息，上传后也能点缩略图涂白。</div>`);
+  }
   $('#config').addEventListener('submit',e=>e.preventDefault());
 }
 function paperRow(r){
@@ -165,21 +247,21 @@ function listResults(){
 
 
 function progress(){
-  const id=rec.id;
+  const id=rec.id,current=version;
   paint(`<section class="panel processing"><div class="pulse">${ic('scan-text',39)}</div><h1>正在诊断试卷</h1><p>${esc(rec.title)}　·　${rec.pages.length} 页</p>
     <div class="track"><i style="width:${rec.progress}%"></i></div>
-    <h3 id="msg">${esc(rec.message)}</h3>
-    <div class="hint">正在核对作答并为每道题编写 3 道变式。多页试卷可能需要几分钟。<br>可以先离开此页，稍后在诊断档案继续查看。</div>
+    <h3 id="msg">${esc(message(rec.message))}</h3>
+    <div class="hint">正在核对作答并为每道题编写 3 道变式。多页试卷可能需要几分钟。<br>${remote?'请保持电脑开机、联网并运行诊断服务。':''}可以先离开此页，稍后在诊断档案继续查看。</div>
     <div class="actions">${btn('cancel','','取消诊断','outline')}<a class="button primary" href="#archive">查看档案</a></div></section>`);
   const poll=async()=>{
-    if(rec?.id!==id||route!=='paper')return;
+    if(rec?.id!==id||route!=='paper'||current!==version||connectionError)return;
     try{
       const d=await api('papers/'+id);
-      if(rec?.id!==id||route!=='paper')return;
+      if(rec?.id!==id||route!=='paper'||current!==version)return;
       if(d.state!=='running')return navigate();
-      rec=d;$('.track i').style.width=d.progress+'%';$('#msg').textContent=d.message;
+      rec=d;$('.track i').style.width=d.progress+'%';$('#msg').textContent=message(d.message);
     }catch(e){toast(e.message,true)}
-    timer=setTimeout(poll,2500)
+    if(current===version&&!connectionError)timer=setTimeout(poll,remote?4500:2500)
   };timer=setTimeout(poll,2200);
 }
 function detail(){
@@ -266,15 +348,20 @@ async function download(k){
 }
 function help(){
   popup(`${modalHead('使用指南')}<div class="inside guide">
-  <h3>上传一名学生的试卷</h3><p>相片或 PDF 可混合上传，单文件不超过 32 MB，总计不超过 96 MB。每份最多 12 页，多份试卷可以分批诊断。使用相同的学生代号，方便日后检索。</p>
-  <h3>先检查，再开始</h3><p>建议每面一张，尽量拍全题干和批注。点击缩略图可旋转、左右拆页、调序和涂白姓名。点击“开始 AI 诊断”后，处理过的图片、年级、学科和诊断重点通过本机 Codex 发往 ChatGPT，使用当前账户额度。页面内仍可见的文字也会发送。</p>
+  ${remote?`<h3>私有站点与电脑连接</h3><p>${esc(connectionError||message(ai.message)||'正在检查连接。')} 请保持电脑端服务运行，并用本人的 ChatGPT 账号登录 Codex。无需在此填写账号或密码。请勿转发私有站点的访问凭据。</p>
+    <div class="recheck">${btn(expired?'reload':'check','refresh-cw',expired?'重新验证':'刷新连接','soft')}</div>`:''}
+  <h3>上传一名学生的试卷</h3><p>相片或 PDF 可混合上传，${limits}。每份最多 12 页，多份试卷可以分批诊断。使用相同的学生代号，方便日后检索。</p>
+  <h3>先检查，再开始</h3><p>${remote?'文件会经私有站点中转到电脑，建议拍摄前遮住姓名、学校等个人信息。':''}建议每面一张，尽量拍全题干和批注。点击缩略图可旋转、左右拆页、调序和涂白姓名。点击“开始 AI 诊断”后，处理过的图片、年级、学科和诊断重点通过${storage}上的 Codex 发往 ChatGPT，使用当前账户额度。页面内仍可见的文字也会发送。</p>
   <h3>复核并打印</h3><p>打开“错题与变式”，对照原卷修改内容。确认正确的题目可改为“不收录”，再根据实际情况编辑总评。模型可能误读笔迹、漏题或算错。导出时先打印两份学生练习册，解答留给家长。</p>
   <h3>阶段复习</h3><p>同一学生同一学科有两份或更多诊断后，在“诊断档案”点击“阶段复习”，勾选试卷，合并输出四册。知识点按相同名称统计，可在复核时统一名称。</p>
-  <h3>本机数据与连接</h3><p>${esc(ai.message||'正在检查登录状态。')} 本机数据位于 %LOCALAPPDATA%&#92;PaperStudy。删除档案会移除这份本机工作副本和导出缓存，原始上传文件及已下载的资料保留。关闭网页后服务仍在本机运行。</p><div class="between">${btn('check','rotate-cw','检查连接','soft')}${btn('quit','power','停止本机服务','outline')}</div></div>`)
+  ${remote?`<h3>档案与下载</h3><p>档案保存在电脑。删除档案会同步移除电脑中的工作副本和导出缓存。原始照片和已下载资料保留。下载后可在浏览器的下载列表或“文件”中查看。</p>`:`
+  <h3>本机数据与连接</h3><p>${esc(ai.message||'正在检查登录状态。')} 本机数据位于 %LOCALAPPDATA%&#92;PaperStudy。删除档案会移除这份本机工作副本和导出缓存，原始上传文件及已下载的资料保留。关闭网页后服务仍在本机运行。</p><div class="between">${btn('check','rotate-cw','检查连接','soft')}${btn('quit','power','停止本机服务','outline')}</div>`}</div>`)
 }
 
 
 function preview(i,mask=false){
+  const zoomed=remote&&modal.open&&pindex===i&&!!$('.viewport.big',modal);
+  const scroll=zoomed?$('.viewport',modal):null;
   pindex=Math.min(Math.max(i,0),rec.pages.length-1);redact=mask;maskBox=null;
   const edit=rec.state!=='ready';
   const prev=pindex===0?'disabled':'',next=pindex+1===rec.pages.length?'disabled':'';
@@ -283,22 +370,39 @@ function preview(i,mask=false){
     ${edit?mask?`${btn('unmask','','取消遮挡','outline')}${btn('applymask','check','涂白区域','primary','disabled')}`:
      `${ico('left','rotate-ccw','向左旋转')}${ico('right','rotate-cw','向右旋转')}${btn('split','columns-2','左右拆页','outline',rec.pages.length>=12?'disabled':'')}${btn('mask','scan','遮挡隐私','soft')}<span></span>${ico('prev','arrow-left-to-line','前移一页',prev)}${ico('nextpg','arrow-right-to-line','后移一页',next)}`:''}
     ${ico('zoom','zoom-in','放大或缩小原卷')}</div>
-    ${mask?'<p class="masknote">在图上拖出矩形。确认后会涂白本机工作副本，无法撤回，原始文件不变。</p>':''}
-    <div class="viewport"><div class="surface ${mask?'mask':''}"><img id="full" draggable="false" src="${pageLink(rec,pindex)}" alt="试卷页面"><div id="mark"></div></div></div>
+    ${mask?`<p class="masknote">${remote?'用一根手指拖出矩形，可重新框选。放大时可切换到“移动图片”。':'在图上拖出矩形。'}确认后会涂白${storage}工作副本，无法撤回，原始文件不变。</p>`:''}
+    ${remote&&mask?btn('pan','move','移动图片','link pan','aria-pressed="false"'):''}
+    <div class="viewport ${zoomed?'big':''}"><div class="surface ${mask?'mask':''}"><img id="full" draggable="false" src="${pageLink(rec,pindex)}" alt="试卷页面"><div id="mark"></div></div></div>
   </div>`,'preview');
+  if(remote){
+    const image=$('#full'),viewport=$('.viewport');
+    viewport.setAttribute('aria-busy','true');
+    image.onload=()=>{
+      viewport.removeAttribute('aria-busy');
+      if(scroll)viewport.scrollTo(scroll.scrollLeft,scroll.scrollTop);
+    };
+    image.onerror=()=>{
+      viewport.removeAttribute('aria-busy');
+      viewport.innerHTML=`<div class="empty">原卷加载失败，请检查连接后再试。${btn('retryImage','refresh-cw','重新加载','outline')}</div>`;
+    };
+  }
   if(mask){
     const surface=$('.surface'),mark=$('#mark');
     let origin=null;
     const xy=e=>{const box=surface.getBoundingClientRect();return [(e.clientX-box.left)/box.width,(e.clientY-box.top)/box.height].map(x=>Math.max(0,Math.min(1,x)))};
-    surface.onpointerdown=e=>{e.preventDefault();surface.setPointerCapture(e.pointerId);origin=xy(e);mark.hidden=false};
+    surface.onpointerdown=e=>{
+      if(!e.isPrimary||!surface.classList.contains('mask')||!$('#full')?.naturalWidth)return;
+      e.preventDefault();surface.setPointerCapture(e.pointerId);origin=xy(e);
+      mark.style.display='none';maskBox=null;$('[data-act=applymask]').disabled=true;
+    };
     surface.onpointermove=e=>{
-      if(!origin)return;
+      if(!origin||!e.isPrimary)return;
       const [x,y]=xy(e),x1=Math.min(x,origin[0]),y1=Math.min(y,origin[1]),x2=Math.max(x,origin[0]),y2=Math.max(y,origin[1]);
       maskBox=[x1,y1,x2,y2];
       mark.style.cssText=`display:block;left:${x1*100}%;top:${y1*100}%;width:${(x2-x1)*100}%;height:${(y2-y1)*100}%`;
       $('[data-act=applymask]').disabled=x2-x1<.005||y2-y1<.005;
     };
-    surface.onpointercancel=surface.onpointerup=()=>origin=null;
+    surface.onpointercancel=surface.onpointerup=e=>{if(e.isPrimary)origin=null};
   }
 }
 async function transform(action,i){
@@ -309,7 +413,10 @@ async function transform(action,i){
 }
 async function ingestFiles(files){
   if(!files.length||route!=='home'||busy||modal.open)return;
+  pick.value='';camera.value='';
+  if(connectionError)return toast(connectionError,true);
   if(files.length+(rec?.pages.length||0)>12)return toast('每份最多 12 页，请分批上传。',true);
+  if(remote&&files.reduce((n,f)=>n+f.size,0)>25*1024*1024)return toast('单个文件和每次上传合计均不能超过 25 MB，请分批添加。',true);
   if(files.some(f=>f.size>32*1024*1024)||files.reduce((n,f)=>n+f.size,0)>96*1024*1024)return toast('单个文件限 32 MB，本次合计限 96 MB。',true);
   readInfo();
   const form=new FormData(),v=paperFields();
@@ -319,30 +426,76 @@ async function ingestFiles(files){
   const locked=version;
   busy=true;
   const el=$('#drop');el.classList.add('waiting');
+  if(remote){
+    el.setAttribute('aria-busy','true');
+    el.insertAdjacentHTML('afterbegin','<div class="upload-wait" role="status">正在传到电脑，请保持页面打开…</div>');
+  }
   try{
     const d=await api('upload','POST',form);
     if(version!==locked)return;
+    if(remote)readInfo();
     rec=d;
     Object.assign(rec,info);
     history.replaceState(null,'','#paper/'+d.id);
-    all=await api('papers');home();toast('已保存到本机，点击页面可调整方向和遮挡姓名。')
+    if(remote)all=[{...d,count:d.pages.length},...all.filter(item=>item.id!==d.id)];
+    else all=await api('papers');
+    if(version===locked){home();toast('已保存到'+storage+'，点击页面可调整方向和遮挡姓名。')}
   }catch(e){toast(e.message,true)}
-  finally{busy=false;el.classList.remove('waiting');pick.value=''}
+  finally{busy=false;el.classList.remove('waiting');el.removeAttribute('aria-busy');$('.upload-wait',el)?.remove()}
 }
 async function aiCheck(){
   ai=await api('status');
+  if(remote&&connectionError)return renderConnection();
   const status=$('#ai');status.innerHTML=`<i></i>${ai.available?'AI 已连接':'检查登录'}`;
   status.className='status '+(ai.available?'online':'offline');
-  status.title=ai.message;
+  status.title=message(ai.message);
+}
+async function connect(refresh=false){
+  const preserve=refresh&&!!$('#config');
+  if(preserve)readInfo();
+  const current=version;
+  expired=false;connectionError='';
+  const status=$('#ai');
+  status.className='status';status.innerHTML='<i></i>检查连接';
+  const check=aiCheck().catch(e=>{ai={available:false,message:e.message}});
+  try{
+    device=await api('health');
+    if(device.online===false)disconnected(offlineText);
+  }catch(e){
+    if(!connectionError)disconnected(e.message);
+  }
+  renderConnection();
+  if(current===version)await navigate(preserve);
+  await check;
+  if(connectionError)renderConnection();
+  else if(refresh)toast(ai.available?'电脑与 AI 已连接':message(ai.message)||'请在电脑上检查登录。');
 }
 async function action(key,id){
   if(key==='close')return modal.close();
   if(key==='home')return back('home');
   if(key==='help')return help();
+  if(remote&&key==='reload')return location.reload();
+  if(remote&&(key==='check'||key==='retry')){
+    if(modal.open)modal.close();
+    return connect(true);
+  }
   if(key==='check'){await aiCheck();help();return toast(ai.message)}
-  if(key==='pick')return pick.click();
+  if(key==='pick'||key==='camera'){
+    if(connectionError)return toast(connectionError,true);
+    return (key==='camera'?camera:pick).click();
+  }
   if(key==='preview')return preview(+id);
+  if(key==='retryImage')return preview(pindex,redact);
   if(key==='mask')return preview(pindex,true);
+  if(key==='pan'){
+    const surface=$('.surface',modal);
+    if(!surface)return;
+    const masking=surface.classList.toggle('mask');
+    const pan=$('.pan',modal);
+    pan.setAttribute('aria-pressed',String(!masking));
+    pan.innerHTML=masking?ic('move')+'移动图片':ic('scan')+'返回框选';
+    draw(pan);return;
+  }
   if(key==='unmask')return preview(pindex);
   if(key==='applymask'&&maskBox)return transform('redact',pindex);
   if(key==='zoom'){$('.viewport').classList.toggle('big');return}
@@ -354,7 +507,7 @@ async function action(key,id){
   }
   if(key==='del'||key==='clear'||key==='remove'){
     const current=key==='del'?id:rec.id;
-    if(!confirm('删除这份本机档案及页面和导出缓存？原始文件和已下载的资料不受影响。此操作无法撤销。'))return;
+    if(!confirm('删除'+storage+'上的这份档案及页面和导出缓存？原始文件和已下载的资料不受影响。此操作无法撤销。'))return;
     await api('papers/'+current,'DELETE');
     if(key==='del')await navigate();else back('home');return;
   }
@@ -366,7 +519,7 @@ async function action(key,id){
     return back('paper/'+rec.id);
   }
   if(key==='cancel'){
-    if(confirm('停止尚未完成的诊断？试卷仍会保存在本机，已发送的页面无法撤回。')){await api('papers/'+rec.id+'/cancel','POST',{});toast('正在停止诊断…')}
+    if(confirm('停止尚未完成的诊断？试卷仍会保存在'+storage+'，已发送的页面无法撤回。')){await api('papers/'+rec.id+'/cancel','POST',{});toast('正在停止诊断…')}
     return;
   }
   if(key==='copy'){
@@ -396,9 +549,9 @@ async function action(key,id){
   if(key==='periodzip')return exportPeriod();
   if(key==='export')return exportList();
   if(key==='download')return download(id);
-  if(key==='quit'){
-    if(!confirm('停止本机服务？下次可双击“打开知卷”重新启动。'))return;
-    await api('quit','POST',{});clearTimeout(timer);modal.close();document.body.innerHTML='<div class="empty">已停止知卷。您可以关闭本页。</div>';
+  if(!remote&&key==='quit'){
+    if(!confirm('停止本机服务？下次可双击启动脚本重新打开。'))return;
+    await api('quit','POST',{});clearTimeout(timer);modal.close();document.body.innerHTML='<div class="empty">已停止本机服务。您可以关闭本页。</div>';
   }
 }
 document.addEventListener('click',async e=>{
@@ -406,19 +559,20 @@ document.addEventListener('click',async e=>{
   if(b.disabled||busy)return;
   busy=true;const key=b.dataset.act,original=b.innerHTML;
   try{
-    if(['download','periodzip','run','split','applymask','saveq','copy'].includes(key)){
-      b.disabled=true;b.textContent=['download','periodzip'].includes(key)?'正在排版，请稍候…':'处理中…';
+    if(['download','periodzip','run','split','applymask','saveq','copy','saveinfo','retry','check'].includes(key)){
+      b.disabled=true;b.textContent=['download','periodzip'].includes(key)?'正在排版，请稍候…':['retry','check'].includes(key)?'正在连接…':'处理中…';
     }
     await action(key,b.dataset.id)
   }catch(err){toast(err.message,true);if(modal.open){let issue=$('.dialog-error',modal);if(!issue){issue=document.createElement('div');issue.className='dialog-error';modal.prepend(issue)}issue.textContent=err.message;modal.scrollTop=0}}
-  finally{busy=false;if(b.disabled){b.disabled=false;b.innerHTML=original}}
+  finally{busy=false;if(b.disabled){b.disabled=false;b.innerHTML=original}if(connectionError)renderConnection()}
 });
 modal.addEventListener('click',e=>{if(e.target===modal){const b=modal.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)modal.close()}});
 document.addEventListener('submit',e=>e.preventDefault());
 document.addEventListener('change',e=>{if(e.target.dataset.filter){filter[e.target.dataset.filter]=e.target.value;listResults()}});
 document.addEventListener('input',e=>{if(e.target.id==='search'){filter.query=e.target.value;listResults()}});
-document.addEventListener('keydown',e=>{if(e.target.id==='drop'&&['Enter',' '].includes(e.key)){e.preventDefault();pick.click()}});
+document.addEventListener('keydown',e=>{if(e.target.id==='drop'&&['Enter',' '].includes(e.key)&&!busy&&!connectionError){e.preventDefault();pick.click()}});
 pick.onchange=()=>ingestFiles(Array.from(pick.files));
+camera.onchange=()=>ingestFiles(Array.from(camera.files));
 document.addEventListener('paste',e=>{if(e.clipboardData.files.length)ingestFiles(Array.from(e.clipboardData.files))});
 for(const name of ['dragover','dragenter','dragleave','drop'])document.addEventListener(name,e=>{
   if(!e.dataTransfer?.types.includes('Files'))return;
@@ -428,8 +582,13 @@ for(const name of ['dragover','dragenter','dragleave','drop'])document.addEventL
 });
 window.addEventListener('hashchange',navigate);
 draw();
-api('health').then(x=>{device=x;return navigate()}).catch(e=>toast(e.message,true));
-aiCheck().catch(e=>toast(e.message,true));
+if(remote){
+  connect().catch(e=>toast(e.message,true));
+  window.addEventListener('offline',()=>disconnected('手机网络已断开，请联网后刷新连接。'));
+}else{
+  api('health').then(x=>{device=x;return navigate()}).catch(e=>toast(e.message,true));
+  aiCheck().catch(e=>toast(e.message,true));
+}
 
 
 function pageCheck(d){
@@ -453,7 +612,7 @@ function periodModal(){
   }
   const usable=sets.filter(s=>s.papers.length>1);
   if(!usable.length)return popup(`${modalHead('阶段复习')}<div class="inside guide"><h3>将多份试卷合成一套练习</h3>
-    <p>同一学生、同一学科完成两份诊断后，可以选择近期的试卷，在本机统计重复出错的知识点，生成一套新的四册资料。</p>
+    <p>同一学生、同一学科完成两份诊断后，可以选择近期的试卷，在${storage}上统计重复出错的知识点，生成一套新的四册资料。</p>
     <p>请为同一学生填写固定的姓名或代号。未署名的档案可在“编辑报告”中补填。</p>${btn('home','plus','新建诊断','primary wide')}</div>`);
   popup(`${modalHead('阶段复习')}<div class="inside period">
     <label>学生与学科<select id="period-group">${usable.map((g,i)=>`<option value="${i}" ${filter.student===g.student&&(!filter.subject||filter.subject===g.subject)?'selected':''}>${esc(g.student)} · ${esc(g.subject)}（${g.papers.length} 份）</option>`).join('')}</select></label>
@@ -461,7 +620,7 @@ function periodModal(){
     <div id="period-list"></div>
     <label class="pickmode"><input type="checkbox" id="onlyredo" checked>只合并重做题，排除复核题和题面存疑的题</label>
     <div id="period-count"></div>
-    <p class="hint">本机合并已有资料，统计同名知识点，按试卷日期重新编号。无需再发送试卷，不消耗 AI 额度。</p>
+    <p class="hint">${storage}合并已有资料，统计同名知识点，按试卷日期重新编号。无需再发送试卷，不消耗 AI 额度。</p>
     ${btn('periodzip','folder-down','生成阶段四册 · ZIP','primary wide')}</div>`);
   function populate(){
     const records=usable[+$('#period-group').value].papers;
