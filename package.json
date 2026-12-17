@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "katex": "^0.19.1",
+    "lucide": "^1.94.0"
+  }
+}

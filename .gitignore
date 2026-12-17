@@ -1,0 +1,17 @@
+.runtime/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+.verifydata/
+*.log
+.env
+*.jpg
+*.jpeg
+*.heic
+*.png
+*.pdf
+!examples/示例试卷.pdf
+*.zip
+paper.json
