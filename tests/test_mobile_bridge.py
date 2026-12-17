@@ -69,7 +69,27 @@ class BridgeTests(unittest.TestCase):
         # Replace both transports for the entire test, including failing paths.
         self.local = self.enterContext(patch.object(bridge.http, "HTTPConnection"))
         self.remote = self.enterContext(patch.object(bridge.http, "HTTPSConnection"))
+        self.proxies = self.enterContext(patch.object(bridge, "getproxies", return_value={}))
+        self.bypass = self.enterContext(patch.object(bridge, "proxy_bypass", return_value=False))
         self.relay = bridge._Relay(SITE, AUTH)
+
+    def test_connect_tunnel_targets_only_the_paired_origin(self):
+        self.proxies.return_value = {"https": "http://proxy.test:3128"}
+        self.remote.return_value.getresponse.return_value = response(204)
+        self.assertIsNone(self.relay.take())
+        self.remote.assert_called_once_with("proxy.test", 3128, timeout=45)
+        tunnel = self.remote.return_value.set_tunnel
+        tunnel.assert_called_once_with("test-room.user123.chatgpt.site", 443)
+        self.assertNotIn(AUTH, str(tunnel.call_args))
+        self.assertNotIn("X-Study-Client", str(tunnel.call_args))
+        self.local.assert_not_called()
+
+    def test_system_proxy_exclusions_are_respected(self):
+        self.proxies.return_value = {"https": "http://proxy.test:3128"}
+        self.bypass.return_value = True
+        self.relay._connection()
+        self.remote.assert_called_once_with("test-room.user123.chatgpt.site", timeout=45)
+        self.remote.return_value.set_tunnel.assert_not_called()
 
     def test_reject_untrusted_sites_or_secrets_before_any_connections(self):
         for target in (
